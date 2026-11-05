@@ -82,6 +82,111 @@ function groupKey(dateStr, mode) {
   return dateStr.slice(0, 4);
 }
 
+// ตัวเลือกวันที่แบบกำหนดเอง แสดงผลเป็น วัน/เดือน/ปี เสมอ ไม่ว่าเบราว์เซอร์/เครื่องจะตั้งค่าภาษาแบบไหน
+// (ต่างจาก <input type="date"> ของเบราว์เซอร์ที่ถูกบังคับให้แสดงตามภาษา/ค่าเครื่องของผู้ใช้ ซึ่งคุมจากโค้ดไม่ได้ตรงๆ)
+function DatePicker({ value, onChange, placeholder = "เลือกวันที่" }) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState(() => {
+    const d = value ? new Date(value + "T00:00:00") : new Date();
+    return { year: d.getFullYear(), month: d.getMonth() };
+  });
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleClickOutside(ev) {
+      if (ref.current && !ref.current.contains(ev.target)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [open]);
+
+  const displayText = value
+    ? (() => {
+        const [y, m, d] = value.split("-").map(Number);
+        return `${pad2(d)}/${pad2(m)}/${y}`;
+      })()
+    : placeholder;
+
+  return (
+    <div ref={ref} style={{ position: "relative", maxWidth: 150 }}>
+      <button
+        type="button"
+        className="et-input et-btn"
+        onClick={() => {
+          if (!open) {
+            const d = value ? new Date(value + "T00:00:00") : new Date();
+            setView({ year: d.getFullYear(), month: d.getMonth() });
+          }
+          setOpen((v) => !v);
+        }}
+        style={{ textAlign: "left", background: "#fff", color: "#20304a" }}
+      >
+        {displayText}
+      </button>
+      {open && (
+        <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 50, background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, boxShadow: "0 8px 24px rgba(32,48,74,0.18)", padding: 14, width: 240 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <button
+              type="button"
+              className="et-btn"
+              onClick={() => setView((v) => (v.month === 0 ? { year: v.year - 1, month: 11 } : { year: v.year, month: v.month - 1 }))}
+              style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 16, padding: 4 }}
+            >
+              ‹
+            </button>
+            <div style={{ fontSize: 14, fontWeight: 700, color: "#20304a" }}>
+              {THAI_MONTHS_SHORT[view.month]} {view.year + 543}
+            </div>
+            <button
+              type="button"
+              className="et-btn"
+              onClick={() => setView((v) => (v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 }))}
+              style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 16, padding: 4 }}
+            >
+              ›
+            </button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, marginBottom: 4 }}>
+            {THAI_WEEKDAYS.map((w) => (
+              <div key={w} style={{ textAlign: "center", fontSize: 11, color: "#9a8f6f", padding: "2px 0" }}>{w}</div>
+            ))}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2 }}>
+            {buildMonthGrid(view.year, view.month).map((day, idx) => {
+              if (day === null) return <div key={idx} />;
+              const iso = toISODate(view.year, view.month, day);
+              const isToday = iso === todayStr();
+              const isSelected = iso === value;
+              return (
+                <button
+                  type="button"
+                  key={idx}
+                  className="et-btn"
+                  onClick={() => {
+                    onChange(iso);
+                    setOpen(false);
+                  }}
+                  style={{
+                    padding: "6px 0",
+                    borderRadius: 6,
+                    border: isToday ? "1px solid #9c7a34" : "1px solid transparent",
+                    background: isSelected ? "#9c7a34" : "transparent",
+                    color: isSelected ? "#fff" : "#20304a",
+                    fontSize: 12,
+                  }}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const UI_STATE_KEY = "bancheebao:ui-state";
 function loadUiState() {
   try {
@@ -121,6 +226,10 @@ export default function ExpenseTracker({ session, onLogout }) {
   const calendarRef = useRef(null);
   const [catView, setCatView] = useState(() => loadUiState().catView || "expense");
   const [catCollapsed, setCatCollapsed] = useState(() => loadUiState().catCollapsed || false);
+  // ย่อ/ขยายแต่ละบัญชีในหน้าแอดมิน: ไม่ระบุ = ย่อไว้ก่อน (ค่าเริ่มต้น), true = ย่อ, false = ขยาย
+  const [adminCollapsed, setAdminCollapsed] = useState({});
+  const isAdminAccountCollapsed = (email) => adminCollapsed[email] !== false;
+  const toggleAdminAccount = (email) => setAdminCollapsed((prev) => ({ ...prev, [email]: isAdminAccountCollapsed(email) ? false : true }));
   const [categoryFilter, setCategoryFilter] = useState(() => loadUiState().categoryFilter || null);
   const [error, setError] = useState("");
   const [networkError, setNetworkError] = useState("");
@@ -705,30 +814,41 @@ export default function ExpenseTracker({ session, onLogout }) {
                 ยังไม่มีรายการในระบบ
               </div>
             )}
-            {!adminLoading && adminEntries.length > 0 && adminGrouped.map((g) => (
-              <div key={g.email} style={{ marginBottom: 20 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px", marginBottom: 6 }}>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: inkColor }}>📧 {g.email}</span>
-                  <span style={{ fontSize: 12, color: "#7a7259" }}>
-                    <span style={{ color: "#2f6e51" }}>+{fmt(g.income)}</span>{"  "}
-                    <span style={{ color: "#b0413e" }}>-{fmt(g.expense)}</span>
-                  </span>
-                </div>
-                <div style={{ background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, overflow: "hidden" }}>
-                  {g.items.map((e, i) => (
-                    <div key={e.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "11px 16px", borderTop: i === 0 ? "none" : "1px dashed #e2d9c3" }}>
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 700 }}>{e.category}</div>
-                        <div style={{ fontSize: 12, color: "#9a8f6f" }}>{e.note} {fmtDateTime(e.created_at)}</div>
-                      </div>
-                      <div style={{ fontSize: 15, fontWeight: 700, color: e.type === "income" ? "#2f6e51" : "#b0413e" }}>
-                        {e.type === "income" ? "+" : "-"}{fmt(e.amount)}
-                      </div>
+            {!adminLoading && adminEntries.length > 0 && adminGrouped.map((g) => {
+              const collapsed = isAdminAccountCollapsed(g.email);
+              return (
+                <div key={g.email} style={{ marginBottom: 20 }}>
+                  <div
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px", marginBottom: 6, cursor: "pointer" }}
+                    onClick={() => toggleAdminAccount(g.email)}
+                  >
+                    <span style={{ fontSize: 14, fontWeight: 700, color: inkColor, display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontSize: 11, color: "#9a8f6f", transform: collapsed ? "rotate(-90deg)" : "rotate(0deg)", transition: "transform 0.15s", display: "inline-block" }}>▼</span>
+                      📧 {g.email} <span style={{ fontSize: 12, color: "#9a8f6f", fontWeight: 400 }}>({g.items.length})</span>
+                    </span>
+                    <span style={{ fontSize: 12, color: "#7a7259" }}>
+                      <span style={{ color: "#2f6e51" }}>+{fmt(g.income)}</span>{"  "}
+                      <span style={{ color: "#b0413e" }}>-{fmt(g.expense)}</span>
+                    </span>
+                  </div>
+                  {!collapsed && (
+                    <div style={{ background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, overflow: "hidden" }}>
+                      {g.items.map((e, i) => (
+                        <div key={e.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "11px 16px", borderTop: i === 0 ? "none" : "1px dashed #e2d9c3" }}>
+                          <div>
+                            <div style={{ fontSize: 14, fontWeight: 700 }}>{e.category}</div>
+                            <div style={{ fontSize: 12, color: "#9a8f6f" }}>{e.note} {fmtDateTime(e.created_at)}</div>
+                          </div>
+                          <div style={{ fontSize: 15, fontWeight: 700, color: e.type === "income" ? "#2f6e51" : "#b0413e" }}>
+                            {e.type === "income" ? "+" : "-"}{fmt(e.amount)}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : activeTab === "subscription" ? (
           <div>
@@ -743,7 +863,7 @@ export default function ExpenseTracker({ session, onLogout }) {
               <input className="et-input" type="text" placeholder="ชื่อ เช่น Netflix" value={subName} onChange={(e) => setSubName(e.target.value)} style={{ marginBottom: 10 }} />
               <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
                 <input className="et-input" type="number" placeholder="จำนวนเงิน" value={subAmount} onChange={(e) => setSubAmount(e.target.value)} />
-                <input className="et-input" type="date" value={subStartDate} onChange={(e) => setSubStartDate(e.target.value)} style={{ maxWidth: 150 }} />
+                <DatePicker value={subStartDate} onChange={setSubStartDate} />
               </div>
               <select className="et-select" value={subBillingType} onChange={(e) => setSubBillingType(e.target.value)} style={{ marginBottom: 10 }}>
                 <option value="monthly">รายเดือน</option>
@@ -863,7 +983,7 @@ export default function ExpenseTracker({ session, onLogout }) {
               </div>
               <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
                 <input className="et-input" type="number" placeholder="จำนวนเงิน" value={amount} onChange={(e) => setAmount(e.target.value)} />
-                <input className="et-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ maxWidth: 150 }} />
+                <DatePicker value={date} onChange={setDate} />
               </div>
               <select className="et-select" value={category} onChange={(e) => setCategory(e.target.value)} style={{ marginBottom: 10 }}>
                 {(type === "expense" ? EXPENSE_CATS : INCOME_CATS).map((c) => <option key={c} value={c}>{c}</option>)}
@@ -1161,7 +1281,7 @@ export default function ExpenseTracker({ session, onLogout }) {
             </div>
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
               <input className="et-input" type="number" placeholder="จำนวนเงิน" value={editAmount} onChange={(ev) => setEditAmount(ev.target.value)} />
-              <input className="et-input" type="date" value={editDate} onChange={(ev) => setEditDate(ev.target.value)} style={{ maxWidth: 150 }} />
+              <DatePicker value={editDate} onChange={setEditDate} />
             </div>
             <select className="et-select" value={editCategory} onChange={(ev) => setEditCategory(ev.target.value)} style={{ marginBottom: 10 }}>
               {(editType === "expense" ? EXPENSE_CATS : INCOME_CATS).map((c) => <option key={c} value={c}>{c}</option>)}
@@ -1212,7 +1332,7 @@ export default function ExpenseTracker({ session, onLogout }) {
             <input className="et-input" type="text" placeholder="ชื่อ" value={editSubName} onChange={(e) => setEditSubName(e.target.value)} style={{ marginBottom: 10 }} />
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
               <input className="et-input" type="number" placeholder="จำนวนเงิน" value={editSubAmount} onChange={(e) => setEditSubAmount(e.target.value)} />
-              <input className="et-input" type="date" value={editSubStartDate} onChange={(e) => setEditSubStartDate(e.target.value)} style={{ maxWidth: 150 }} />
+              <DatePicker value={editSubStartDate} onChange={setEditSubStartDate} />
             </div>
             <select className="et-select" value={editSubBillingType} onChange={(e) => setEditSubBillingType(e.target.value)} style={{ marginBottom: 10 }}>
               <option value="monthly">รายเดือน</option>
