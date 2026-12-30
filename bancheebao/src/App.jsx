@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "./supabaseClient";
 
 const EXPENSE_CATS = ["อาหาร", "เดินทาง", "ที่อยู่อาศัย", "บิล", "ช้อปปิ้ง", "ของใช้ส่วนตัว", "จุกจิก", "สุขภาพ", "ความบันเทิง", "แฟน", "การศึกษา", "การลงทุน", "อื่นๆ"];
@@ -90,16 +91,6 @@ function DatePicker({ value, onChange, placeholder = "เลือกวัน�
     const d = value ? new Date(value + "T00:00:00") : new Date();
     return { year: d.getFullYear(), month: d.getMonth() };
   });
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function handleClickOutside(ev) {
-      if (ref.current && !ref.current.contains(ev.target)) setOpen(false);
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [open]);
 
   const displayText = value
     ? (() => {
@@ -108,8 +99,88 @@ function DatePicker({ value, onChange, placeholder = "เลือกวัน�
       })()
     : placeholder;
 
+  // ปฏิทินเด้งกลางจอ (fixed + portal ไปที่ body) เพื่อไม่ให้ล้นขอบจอมือถือ และไม่ถูก modal ตัดขอบ
+  const popup = open
+    ? createPortal(
+        <div
+          onMouseDown={() => setOpen(false)}
+          style={{ position: "fixed", inset: 0, zIndex: 1100, fontFamily: "-apple-system, BlinkMacSystemFont, 'Noto Sans Thai', 'Segoe UI', Roboto, sans-serif", background: "rgba(32,48,74,0.35)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, boxSizing: "border-box" }}
+        >
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{ background: "#fff", border: "1px solid #e2d9c3", borderRadius: 12, boxShadow: "0 12px 32px rgba(32,48,74,0.25)", padding: 16, width: "100%", maxWidth: 320, boxSizing: "border-box" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <button
+                type="button"
+                className="et-btn"
+                onClick={() => setView((v) => (v.month === 0 ? { year: v.year - 1, month: 11 } : { year: v.year, month: v.month - 1 }))}
+                style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 22, padding: "4px 12px" }}
+              >
+                ‹
+              </button>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#20304a" }}>
+                {THAI_MONTHS_SHORT[view.month]} {view.year + 543}
+              </div>
+              <button
+                type="button"
+                className="et-btn"
+                onClick={() => setView((v) => (v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 }))}
+                style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 22, padding: "4px 12px" }}
+              >
+                ›
+              </button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, marginBottom: 4 }}>
+              {THAI_WEEKDAYS.map((w) => (
+                <div key={w} style={{ textAlign: "center", fontSize: 12, color: "#9a8f6f", padding: "2px 0" }}>{w}</div>
+              ))}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2 }}>
+              {buildMonthGrid(view.year, view.month).map((day, idx) => {
+                if (day === null) return <div key={idx} />;
+                const iso = toISODate(view.year, view.month, day);
+                const isToday = iso === todayStr();
+                const isSelected = iso === value;
+                return (
+                  <button
+                    type="button"
+                    key={idx}
+                    className="et-btn"
+                    onClick={() => {
+                      onChange(iso);
+                      setOpen(false);
+                    }}
+                    style={{
+                      padding: "10px 0",
+                      borderRadius: 8,
+                      border: isToday ? "1px solid #9c7a34" : "1px solid transparent",
+                      background: isSelected ? "#9c7a34" : "transparent",
+                      color: isSelected ? "#fff" : "#20304a",
+                      fontSize: 14,
+                    }}
+                  >
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="et-btn"
+              onClick={() => setOpen(false)}
+              style={{ width: "100%", marginTop: 12, padding: "10px 0", borderRadius: 8, border: "1px solid #cbbf9e", background: "#fff", color: "#20304a", fontSize: 14 }}
+            >
+              ปิด
+            </button>
+          </div>
+        </div>,
+        document.body
+      )
+    : null;
+
   return (
-    <div ref={ref} style={{ position: "relative", maxWidth: 150 }}>
+    <div style={{ position: "relative", maxWidth: 150 }}>
       <button
         type="button"
         className="et-input et-btn"
@@ -124,65 +195,7 @@ function DatePicker({ value, onChange, placeholder = "เลือกวัน�
       >
         {displayText}
       </button>
-      {open && (
-        <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 50, background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, boxShadow: "0 8px 24px rgba(32,48,74,0.18)", padding: 14, width: 240 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <button
-              type="button"
-              className="et-btn"
-              onClick={() => setView((v) => (v.month === 0 ? { year: v.year - 1, month: 11 } : { year: v.year, month: v.month - 1 }))}
-              style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 16, padding: 4 }}
-            >
-              ‹
-            </button>
-            <div style={{ fontSize: 14, fontWeight: 700, color: "#20304a" }}>
-              {THAI_MONTHS_SHORT[view.month]} {view.year + 543}
-            </div>
-            <button
-              type="button"
-              className="et-btn"
-              onClick={() => setView((v) => (v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 }))}
-              style={{ border: "none", background: "transparent", color: "#20304a", fontSize: 16, padding: 4 }}
-            >
-              ›
-            </button>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, marginBottom: 4 }}>
-            {THAI_WEEKDAYS.map((w) => (
-              <div key={w} style={{ textAlign: "center", fontSize: 11, color: "#9a8f6f", padding: "2px 0" }}>{w}</div>
-            ))}
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2 }}>
-            {buildMonthGrid(view.year, view.month).map((day, idx) => {
-              if (day === null) return <div key={idx} />;
-              const iso = toISODate(view.year, view.month, day);
-              const isToday = iso === todayStr();
-              const isSelected = iso === value;
-              return (
-                <button
-                  type="button"
-                  key={idx}
-                  className="et-btn"
-                  onClick={() => {
-                    onChange(iso);
-                    setOpen(false);
-                  }}
-                  style={{
-                    padding: "6px 0",
-                    borderRadius: 6,
-                    border: isToday ? "1px solid #9c7a34" : "1px solid transparent",
-                    background: isSelected ? "#9c7a34" : "transparent",
-                    color: isSelected ? "#fff" : "#20304a",
-                    fontSize: 12,
-                  }}
-                >
-                  {day}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {popup}
     </div>
   );
 }
@@ -744,6 +757,7 @@ export default function ExpenseTracker({ session, onLogout }) {
         .et-select { width: 100%; padding: 10px 32px 10px 11px; border-radius: 6px; border: 1px solid #cbbf9e; font-family: inherit; box-sizing: border-box; font-size: 15px; appearance: none; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2320304a' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 11px center; }
         .et-btn { cursor: pointer; font-family: inherit; }
         .et-bottomnav { display: none; }
+        @media (max-width: 799px) { .et-input, .et-select { font-size: 16px; } }
         @media (max-width: 799px) {
           .et-bottomnav {
             display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 900;
