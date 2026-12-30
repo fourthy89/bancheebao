@@ -8,6 +8,7 @@ const ADMIN_UID = "f8488495-4086-45e6-a797-ee9b965006b9";
 
 // แผนสมาชิก: ENFORCE_LIMITS = false คือช่วงเปิดตัว ทุกคนใช้ได้ไม่จำกัด เปลี่ยนเป็น true ตอนเริ่มเก็บเงิน
 // (ตอนนั้นต้องเพิ่มการตรวจฝั่ง Supabase ด้วย เพราะจำกัดแค่ในแอปถูกข้ามได้ผ่าน DevTools)
+const APP_BUILD = "2569-12-30 c"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
 const ENFORCE_LIMITS = false;
 const FREE_LIMITS = { subscriptions: 5 }; // shortcut: ค่าสมมติ ยังไม่ได้ตัดสินใจ ตั้งจริงก่อนเปิด ENFORCE_LIMITS
 function isPremiumPlan(row) {
@@ -1060,6 +1061,10 @@ export default function ExpenseTracker({ session, onLogout }) {
                   ? `Premium${planRow.premium_until ? " · ถึง " + fmtDMY(planRow.premium_until.slice(0, 10)) : ""}`
                   : ENFORCE_LIMITS ? "ฟรี" : "ช่วงเปิดตัว · ใช้ได้ไม่จำกัด"}
               </span>
+            </div>
+            <div style={{ padding: "14px 16px", borderBottom: "1px dashed #e2d9c3", fontSize: 14, color: "#5a5240", display: "flex", justifyContent: "space-between", gap: 12 }}>
+              <span>เวอร์ชันแอป</span>
+              <span style={{ color: "#9a8f6f" }}>{APP_BUILD}</span>
             </div>
             {isAdmin && (
               <button className="et-btn" onClick={() => { openAdminView(); }} style={{ width: "100%", textAlign: "left", padding: "14px 16px", borderBottom: "1px dashed #e2d9c3", border: "none", background: "transparent", fontSize: 14, color: inkColor, fontWeight: 700 }}>
