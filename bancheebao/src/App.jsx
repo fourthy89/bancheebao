@@ -276,6 +276,16 @@ export default function ExpenseTracker({ session, onLogout }) {
   const [adminCollapsed, setAdminCollapsed] = useState({});
   const isAdminAccountCollapsed = (email) => adminCollapsed[email] !== false;
   const [addSheetOpen, setAddSheetOpen] = useState(false); // มือถือ: ฟอร์มเพิ่มรายการเป็นแผ่นเลื่อนขึ้นจากปุ่ม +
+  const [vvp, setVvp] = useState(null); // ขนาดพื้นที่มองเห็นจริงบน iOS (หักแป้นพิมพ์) ใช้จัดตำแหน่งแผ่นฟอร์มไม่ให้แป้นพิมพ์บัง
+  useEffect(() => {
+    if (!addSheetOpen || typeof window === "undefined" || !window.visualViewport) { setVvp(null); return; }
+    const vv = window.visualViewport;
+    const update = () => setVvp({ top: vv.offsetTop, height: vv.height });
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => { vv.removeEventListener("resize", update); vv.removeEventListener("scroll", update); setVvp(null); };
+  }, [addSheetOpen]);
   const [filtersOpen, setFiltersOpen] = useState(false); // มือถือ: ตัวกรองพับเก็บไว้ก่อน
   const [planRow, setPlanRow] = useState(null); // แถวจาก user_plans (null = ไม่มีแถว = แผนฟรี)
   const isPremium = isPremiumPlan(planRow);
@@ -854,9 +864,9 @@ export default function ExpenseTracker({ session, onLogout }) {
           .et-fab:active { transform: scale(0.92); }
         }
         .et-navbtn { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border: none; background: transparent; font-family: inherit; font-size: 11px; }
-        .et-sheet-overlay { position: fixed; inset: 0; background: rgba(32,48,74,0.55); display: flex; align-items: flex-end; justify-content: center; z-index: 1000; animation: et-fade-in 0.15s ease-out; }
-        .et-sheet { background: #fff; width: 100%; max-width: 520px; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); box-sizing: border-box; max-height: 92vh; overflow-y: auto; box-shadow: 0 -8px 32px rgba(32,48,74,0.25); animation: et-slide-up 0.22s ease-out; }
-        @keyframes et-slide-up { from { transform: translateY(40px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        .et-sheet-overlay { position: fixed; inset: 0; background: rgba(32,48,74,0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 12px; box-sizing: border-box; animation: et-fade-in 0.15s ease-out; }
+        .et-sheet { background: #fff; width: 100%; max-width: 520px; border-radius: 16px; padding: 16px; box-sizing: border-box; max-height: 100%; overflow-y: auto; box-shadow: 0 8px 32px rgba(32,48,74,0.3); animation: et-slide-up 0.22s ease-out; }
+        @keyframes et-slide-up { from { transform: translateY(16px) scale(0.97); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .et-modal-overlay { position: fixed; inset: 0; background: rgba(32,48,74,0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; box-sizing: border-box; animation: et-fade-in 0.15s ease-out; }
         .et-modal-card { background: #fff; border-radius: 12px; max-width: 360px; width: 100%; padding: 24px; box-sizing: border-box; box-shadow: 0 12px 32px rgba(32,48,74,0.25); animation: et-pop-in 0.18s ease-out; }
         @keyframes et-fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -1367,15 +1377,15 @@ export default function ExpenseTracker({ session, onLogout }) {
       )}
 
       {session && isMobile && viewMode !== "admin" && activeTab === "home" && addSheetOpen && (
-        <div className="et-sheet-overlay" onClick={() => setAddSheetOpen(false)}>
-          <div className="et-sheet" onClick={(ev) => ev.stopPropagation()}>
+        <div className="et-sheet-overlay" onClick={() => setAddSheetOpen(false)} style={vvp ? { top: vvp.top, bottom: "auto", height: vvp.height } : undefined}>
+          <div className="et-sheet" onClick={(ev) => ev.stopPropagation()} style={vvp ? { maxHeight: vvp.height - 24, overscrollBehavior: "contain" } : undefined}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <div style={{ fontSize: 17, fontWeight: 700 }}>เพิ่มรายการ</div>
               <button className="et-btn" onClick={() => setAddSheetOpen(false)} aria-label="ปิด" style={{ border: "none", background: "transparent", color: "#9a8f6f", minWidth: 40, minHeight: 40, margin: "-8px -8px -8px 0" }}>
                 <Icon name="close" size={20} />
               </button>
             </div>
-            {renderEntryForm(true)}
+            {renderEntryForm(false)}
           </div>
         </div>
       )}
