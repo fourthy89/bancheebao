@@ -8,7 +8,7 @@ const ADMIN_UID = "f8488495-4086-45e6-a797-ee9b965006b9";
 
 // แผนสมาชิก: ENFORCE_LIMITS = false คือช่วงเปิดตัว ทุกคนใช้ได้ไม่จำกัด เปลี่ยนเป็น true ตอนเริ่มเก็บเงิน
 // (ตอนนั้นต้องเพิ่มการตรวจฝั่ง Supabase ด้วย เพราะจำกัดแค่ในแอปถูกข้ามได้ผ่าน DevTools)
-const APP_BUILD = "2569-12-30 l"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
+const APP_BUILD = "2569-12-30 m"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
 const ENFORCE_LIMITS = false;
 const FREE_LIMITS = { subscriptions: 5 }; // shortcut: ค่าสมมติ ยังไม่ได้ตัดสินใจ ตั้งจริงก่อนเปิด ENFORCE_LIMITS
 function isPremiumPlan(row) {
@@ -192,6 +192,22 @@ function StatsView({ entries }) {
       return { key: k, income, expense };
     });
   }, [entries, month, span]);
+  const [sixPick, setSixPick] = useState(null); // เดือนที่แตะดูรายละเอียดในการ์ดรายรับเทียบรายจ่าย
+  useEffect(() => { setSixPick(null); }, [span, month]);
+  const sixDetail = useMemo(() => {
+    if (!sixPick) return null;
+    const exp = {}, inc = {};
+    let income = 0, expense = 0, count = 0;
+    entries.forEach((e) => {
+      if ((e.date || "").slice(0, 7) !== sixPick) return;
+      count += 1;
+      const amt = Number(e.amount);
+      if (e.type === "income") { income += amt; inc[e.category] = (inc[e.category] || 0) + amt; }
+      else { expense += amt; exp[e.category] = (exp[e.category] || 0) + amt; }
+    });
+    const top = (o, n) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n);
+    return { income, expense, count, topExp: top(exp, 5), topInc: top(inc, 3) };
+  }, [entries, sixPick]);
   const sixMax = Math.max(...six.map((m) => Math.max(m.income, m.expense)), 0);
 
   const card = { background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, padding: 16, marginBottom: 16 };
@@ -313,10 +329,11 @@ function StatsView({ entries }) {
                 const x = i * slot + slot * 0.13;
                 const hi = (m.income / sixMax) * 96, he = (m.expense / sixMax) * 96;
                 return (
-                  <g key={m.key}>
+                  <g key={m.key} onClick={() => setSixPick(sixPick === m.key ? null : m.key)} style={{ cursor: "pointer" }}>
+                    <rect x={i * slot} y="0" width={slot} height="120" fill={sixPick === m.key ? "#f0e4c4" : "transparent"} />
                     <rect x={x} y={100 - hi} width={bw} height={hi} rx="1.5" fill="#2f6e51" />
                     <rect x={x + bw + 1} y={100 - he} width={bw} height={he} rx="1.5" fill="#b0413e" />
-                    <text x={x + bw} y="114" textAnchor="middle" fontSize={span > 6 ? 6.5 : 9} fill={m.key === month ? ink : muted} fontWeight={m.key === month ? 700 : 400}>{THAI_MONTHS_SHORT[Number(m.key.slice(5)) - 1]}</text>
+                    <text x={x + bw} y="114" textAnchor="middle" fontSize={span > 6 ? 6.5 : 9} fill={m.key === month ? ink : muted} fontWeight={m.key === month || sixPick === m.key ? 700 : 400}>{THAI_MONTHS_SHORT[Number(m.key.slice(5)) - 1]}</text>
                   </g>
                 );
               })}
@@ -326,11 +343,49 @@ function StatsView({ entries }) {
               <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#2f6e51", marginRight: 4 }} />รายรับ</span>
               <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#b0413e", marginRight: 4 }} />รายจ่าย</span>
             </div>
+            {sixDetail && (
+              <div style={{ background: "#faf7ef", border: "1px solid #e8e0cb", borderRadius: 10, padding: 14, margin: "4px 0 10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{monthLabel(sixPick)}</div>
+                  <div style={{ fontSize: 12, color: muted }}>{sixDetail.count} รายการ</div>
+                </div>
+                {[["รายรับ", "+", sixDetail.income, "#2f6e51"], ["รายจ่าย", "-", sixDetail.expense, "#b0413e"]].map(([l, sg, v, c]) => (
+                  <div key={l} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "3px 0" }}>
+                    <span>{l}</span><span style={{ fontWeight: 700, color: c }}>{sg}{baht(v)}</span>
+                  </div>
+                ))}
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0 0", marginTop: 4, borderTop: "1px dashed #e2d9c3" }}>
+                  <span>คงเหลือ</span>
+                  <span style={{ fontWeight: 700, color: sixDetail.income - sixDetail.expense >= 0 ? "#2f6e51" : "#b0413e" }}>{sixDetail.income - sixDetail.expense >= 0 ? "+" : "-"}{baht(Math.abs(sixDetail.income - sixDetail.expense))}</span>
+                </div>
+                {sixDetail.topExp.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    <div style={{ fontSize: 12, color: muted, marginBottom: 4 }}>รายจ่ายสูงสุด</div>
+                    {sixDetail.topExp.map(([c, v]) => (
+                      <div key={c} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "2px 0" }}><span>{c}</span><span>{baht(v)}</span></div>
+                    ))}
+                  </div>
+                )}
+                {sixDetail.topInc.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    <div style={{ fontSize: 12, color: muted, marginBottom: 4 }}>รายรับ</div>
+                    {sixDetail.topInc.map(([c, v]) => (
+                      <div key={c} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "2px 0" }}><span>{c}</span><span>{baht(v)}</span></div>
+                    ))}
+                  </div>
+                )}
+                {sixPick !== month && (
+                  <button className="et-btn" onClick={() => { setMonth(sixPick); setPickDay(null); if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" }); }} style={{ width: "100%", marginTop: 12, padding: "9px 0", minHeight: 40, borderRadius: 8, border: "1px solid #e8e0cb", background: "#fff", color: ink, fontSize: 13, fontWeight: 700 }}>
+                    ดูทั้งเดือนนี้
+                  </button>
+                )}
+              </div>
+            )}
             {six.slice().reverse().map((m, i) => (
-              <div key={m.key} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: 13, borderTop: i === 0 ? "none" : "1px dashed #e2d9c3" }}>
+              <button key={m.key} className="et-btn" onClick={() => setSixPick(sixPick === m.key ? null : m.key)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", padding: "10px 6px", minHeight: 40, fontSize: 13, border: "none", borderTop: i === 0 ? "none" : "1px dashed #e2d9c3", background: sixPick === m.key ? "#f0e4c4" : "transparent", color: ink, textAlign: "left" }}>
                 <span>{monthLabel(m.key)}</span>
                 <span style={{ fontWeight: 700, color: m.income - m.expense >= 0 ? "#2f6e51" : "#b0413e" }}>{m.income - m.expense >= 0 ? "+" : "-"}{baht(Math.abs(m.income - m.expense))}</span>
-              </div>
+              </button>
             ))}
           </>
         )}
