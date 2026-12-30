@@ -8,7 +8,7 @@ const ADMIN_UID = "f8488495-4086-45e6-a797-ee9b965006b9";
 
 // แผนสมาชิก: ENFORCE_LIMITS = false คือช่วงเปิดตัว ทุกคนใช้ได้ไม่จำกัด เปลี่ยนเป็น true ตอนเริ่มเก็บเงิน
 // (ตอนนั้นต้องเพิ่มการตรวจฝั่ง Supabase ด้วย เพราะจำกัดแค่ในแอปถูกข้ามได้ผ่าน DevTools)
-const APP_BUILD = "2569-12-30 j"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
+const APP_BUILD = "2569-12-30 l"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
 const ENFORCE_LIMITS = false;
 const FREE_LIMITS = { subscriptions: 5 }; // shortcut: ค่าสมมติ ยังไม่ได้ตัดสินใจ ตั้งจริงก่อนเปิด ENFORCE_LIMITS
 function isPremiumPlan(row) {
@@ -138,6 +138,12 @@ function StatsView({ entries }) {
   const [month, setMonth] = useState(nowKey);
   const [pickDay, setPickDay] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false); // หน้าต่างเลือกเดือน/ปี (เฉพาะที่มีรายการ)
+  const [catKind, setCatKind] = useState("expense"); // การ์ดสัดส่วน: รายจ่าย หรือ รายรับ
+  const [dayKind, setDayKind] = useState("expense"); // การ์ดรายวัน: รายจ่าย หรือ รายรับ
+  const catWord = catKind === "expense" ? "รายจ่าย" : "รายรับ";
+  const dayExp = dayKind === "expense";
+  const dayWord = dayExp ? "รายจ่าย" : "รายรับ";
+  const dayColor = dayExp ? "#b0413e" : "#2f6e51";
   const [span, setSpan] = useState(6); // กราฟรายรับเทียบรายจ่าย: 6 หรือ 12 เดือน
   const monthsWithData = useMemo(() => {
     const set = new Set(entries.map((e) => (e.date || "").slice(0, 7)).filter((k) => k.length === 7));
@@ -157,21 +163,21 @@ function StatsView({ entries }) {
   // 1) สัดส่วนรายจ่ายตามหมวด (เก็บ 6 อันดับแรก ที่เหลือรวมเป็น "อื่นๆ")
   const cats = useMemo(() => {
     const map = {};
-    inMonth.forEach((e) => { if (e.type === "expense") map[e.category] = (map[e.category] || 0) + Number(e.amount); });
+    inMonth.forEach((e) => { if (e.type === catKind) map[e.category] = (map[e.category] || 0) + Number(e.amount); });
     const arr = Object.entries(map).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
     if (arr.length <= 7) return arr;
     const rest = arr.slice(6).reduce((t, c) => t + c.amount, 0);
     return [...arr.slice(0, 6), { name: "อื่นๆ", amount: rest }];
-  }, [inMonth]);
+  }, [inMonth, catKind]);
 
   // 2) รายจ่ายรายวัน
   const [yy, mm] = month.split("-").map(Number);
   const daysInMonth = new Date(yy, mm, 0).getDate();
   const daily = useMemo(() => {
     const arr = Array.from({ length: daysInMonth }, () => 0);
-    inMonth.forEach((e) => { if (e.type === "expense") arr[Number(e.date.slice(8, 10)) - 1] += Number(e.amount); });
+    inMonth.forEach((e) => { if (e.type === dayKind) arr[Number(e.date.slice(8, 10)) - 1] += Number(e.amount); });
     return arr;
-  }, [inMonth, daysInMonth]);
+  }, [inMonth, daysInMonth, dayKind]);
   const dailyMax = Math.max(...daily, 0);
 
   // 3) รับ-จ่าย 6 เดือนล่าสุดจนถึงเดือนที่เลือก
@@ -191,6 +197,13 @@ function StatsView({ entries }) {
   const card = { background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, padding: 16, marginBottom: 16 };
   const title = { fontSize: 14, fontWeight: 700, marginBottom: 12 };
   const navBtn = { border: "1px solid #e8e0cb", background: "#fff", color: ink, borderRadius: 20, minWidth: 40, minHeight: 40, fontSize: 18 };
+  const kindPills = (value, onPick) => (
+    <div style={{ display: "flex", gap: 4 }}>
+      {[["expense", "รายจ่าย"], ["income", "รายรับ"]].map(([k, l]) => (
+        <button key={k} className="et-btn" onClick={() => onPick(k)} style={{ fontSize: 12, padding: "6px 12px", minHeight: 32, borderRadius: 16, border: "1px solid #e8e0cb", background: value === k ? ink : "transparent", color: value === k ? "#fff" : ink }}>{l}</button>
+      ))}
+    </div>
+  );
   const baht = (n) => `${fmt(n)} ฿`;
   const short = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(Math.round(n)));
 
@@ -215,12 +228,15 @@ function StatsView({ entries }) {
       </div>
 
       <div style={card}>
-        <div style={title}>สัดส่วนรายจ่ายตามหมวดหมู่</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>สัดส่วนตามหมวดหมู่</div>
+          {kindPills(catKind, setCatKind)}
+        </div>
         {cats.length === 0 ? (
-          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มีรายจ่าย</div>
+          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มี{catWord}</div>
         ) : (
           <>
-            <svg viewBox="0 0 140 140" style={{ display: "block", width: 170, height: 170, margin: "0 auto 12px" }} role="img" aria-label="กราฟวงกลมสัดส่วนรายจ่าย">
+            <svg viewBox="0 0 140 140" style={{ display: "block", width: 170, height: 170, margin: "0 auto 12px" }} role="img" aria-label={`กราฟวงกลมสัดส่วน${catWord}`}>
               <g transform="rotate(-90 70 70)">
                 {cats.map((c, i) => {
                   const len = (c.amount / totalExp) * C;
@@ -229,7 +245,7 @@ function StatsView({ entries }) {
                   return el;
                 })}
               </g>
-              <text x="70" y="66" textAnchor="middle" fontSize="9" fill={muted}>รายจ่ายรวม</text>
+              <text x="70" y="66" textAnchor="middle" fontSize="9" fill={muted}>{catWord}รวม</text>
               <text x="70" y="82" textAnchor="middle" fontSize="13" fontWeight="700" fill={ink}>{short(totalExp)}</text>
             </svg>
             {cats.map((c, i) => (
@@ -245,22 +261,25 @@ function StatsView({ entries }) {
       </div>
 
       <div style={card}>
-        <div style={title}>รายจ่ายรายวัน</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>รายวัน</div>
+          {kindPills(dayKind, (k) => { setDayKind(k); setPickDay(null); })}
+        </div>
         {dailyMax === 0 ? (
-          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มีรายจ่าย</div>
+          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มี{dayWord}</div>
         ) : (
           <>
             <div style={{ fontSize: 12, color: pickDay ? ink : muted, marginBottom: 6, minHeight: 18 }}>
-              {pickDay ? `วัน${WEEKDAYS_FULL[new Date(yy, mm - 1, pickDay).getDay()]}ที่ ${pickDay} ${monthLabel(month)}: -${baht(daily[pickDay - 1])}` : ""}
+              {pickDay ? `วัน${WEEKDAYS_FULL[new Date(yy, mm - 1, pickDay).getDay()]}ที่ ${pickDay} ${monthLabel(month)}: ${dayExp ? "-" : "+"}${baht(daily[pickDay - 1])}` : ""}
             </div>
             <div style={{ position: "relative" }}>
-              <svg viewBox={`0 0 ${daysInMonth * 10} 100`} preserveAspectRatio="none" style={{ display: "block", width: "100%", height: 110 }} role="img" aria-label="กราฟแท่งรายจ่ายรายวัน">
+              <svg viewBox={`0 0 ${daysInMonth * 10} 100`} preserveAspectRatio="none" style={{ display: "block", width: "100%", height: 110 }} role="img" aria-label="กราฟแท่งรายวัน">
                 {daily.map((v, i) => {
                   const h = dailyMax ? (v / dailyMax) * 92 : 0;
                   return (
                     <g key={i} onClick={() => setPickDay(i + 1 === pickDay ? null : i + 1)} style={{ cursor: "pointer" }}>
                       <rect x={i * 10} y="0" width="10" height="100" fill={pickDay === i + 1 ? "#f0e4c4" : "transparent"} />
-                      <rect x={i * 10 + 1.5} y={100 - Math.max(h, v > 0 ? 2 : 0)} width="7" height={Math.max(h, v > 0 ? 2 : 0)} rx="1.5" fill={pickDay === i + 1 ? gold : "#b0413e"} />
+                      <rect x={i * 10 + 1.5} y={100 - Math.max(h, v > 0 ? 2 : 0)} width="7" height={Math.max(h, v > 0 ? 2 : 0)} rx="1.5" fill={pickDay === i + 1 ? gold : dayColor} />
                     </g>
                   );
                 })}
