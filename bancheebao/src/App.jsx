@@ -8,7 +8,7 @@ const ADMIN_UID = "f8488495-4086-45e6-a797-ee9b965006b9";
 
 // แผนสมาชิก: ENFORCE_LIMITS = false คือช่วงเปิดตัว ทุกคนใช้ได้ไม่จำกัด เปลี่ยนเป็น true ตอนเริ่มเก็บเงิน
 // (ตอนนั้นต้องเพิ่มการตรวจฝั่ง Supabase ด้วย เพราะจำกัดแค่ในแอปถูกข้ามได้ผ่าน DevTools)
-const APP_BUILD = "2569-12-30 c"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
+const APP_BUILD = "2569-12-30 j"; // เปลี่ยนทุกครั้งที่ส่งไฟล์ใหม่ ไว้เช็คว่าเครื่องโหลดเวอร์ชันล่าสุดแล้ว
 const ENFORCE_LIMITS = false;
 const FREE_LIMITS = { subscriptions: 5 }; // shortcut: ค่าสมมติ ยังไม่ได้ตัดสินใจ ตั้งจริงก่อนเปิด ENFORCE_LIMITS
 function isPremiumPlan(row) {
@@ -109,11 +109,243 @@ function Icon({ name, size = 22 }) {
     filter: <path d="M3 5h18l-7 8v6l-4-2v-4L3 5z" />,
     chevron: <path d="M6 9l6 6 6-6" />,
     close: <path d="M6 6l12 12M18 6L6 18" />,
+    tag: <><path d="M3 12V4h8l10 10-8 8L3 12z" /><circle cx="7.5" cy="8.5" r="1" /></>,
+    chart: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
   };
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
       {paths[name]}
     </svg>
+  );
+}
+
+
+// ---------- หน้าสถิติ: กราฟวาดด้วย SVG เอง (ไม่ใช้ไลบรารี) อ่านจาก entries ที่โหลดมาแล้วเท่านั้น ไม่แตะฐานข้อมูล ----------
+const STAT_COLORS = ["#20304a", "#9c7a34", "#b0413e", "#2f6e51", "#5b7fa6", "#a0678f", "#7a7259"];
+function monthKeyOf(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+function shiftMonth(key, delta) {
+  const [y, m] = key.split("-").map(Number);
+  return monthKeyOf(new Date(y, m - 1 + delta, 1));
+}
+const WEEKDAYS_FULL = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+function monthLabel(key) {
+  const [y, m] = key.split("-").map(Number);
+  return `${THAI_MONTHS_SHORT[m - 1]} ${y + 543}`;
+}
+function StatsView({ entries }) {
+  const ink = "#20304a", gold = "#9c7a34", muted = "#9a8f6f";
+  const nowKey = monthKeyOf(new Date());
+  const [month, setMonth] = useState(nowKey);
+  const [pickDay, setPickDay] = useState(null);
+  const [pickerOpen, setPickerOpen] = useState(false); // หน้าต่างเลือกเดือน/ปี (เฉพาะที่มีรายการ)
+  const [span, setSpan] = useState(6); // กราฟรายรับเทียบรายจ่าย: 6 หรือ 12 เดือน
+  const monthsWithData = useMemo(() => {
+    const set = new Set(entries.map((e) => (e.date || "").slice(0, 7)).filter((k) => k.length === 7));
+    set.add(nowKey); // เดือนปัจจุบันเลือกได้เสมอ
+    const byYear = {};
+    set.forEach((k) => { const y = k.slice(0, 4); (byYear[y] = byYear[y] || []).push(Number(k.slice(5))); });
+    return Object.keys(byYear).sort((a, b) => b.localeCompare(a)).map((y) => ({ year: Number(y), months: byYear[y].sort((a, b) => a - b) }));
+  }, [entries, nowKey]);
+
+  const inMonth = useMemo(() => entries.filter((e) => (e.date || "").slice(0, 7) === month), [entries, month]);
+  const totals = useMemo(() => {
+    let income = 0, expense = 0;
+    inMonth.forEach((e) => { if (e.type === "income") income += Number(e.amount); else expense += Number(e.amount); });
+    return { income, expense };
+  }, [inMonth]);
+
+  // 1) สัดส่วนรายจ่ายตามหมวด (เก็บ 6 อันดับแรก ที่เหลือรวมเป็น "อื่นๆ")
+  const cats = useMemo(() => {
+    const map = {};
+    inMonth.forEach((e) => { if (e.type === "expense") map[e.category] = (map[e.category] || 0) + Number(e.amount); });
+    const arr = Object.entries(map).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
+    if (arr.length <= 7) return arr;
+    const rest = arr.slice(6).reduce((t, c) => t + c.amount, 0);
+    return [...arr.slice(0, 6), { name: "อื่นๆ", amount: rest }];
+  }, [inMonth]);
+
+  // 2) รายจ่ายรายวัน
+  const [yy, mm] = month.split("-").map(Number);
+  const daysInMonth = new Date(yy, mm, 0).getDate();
+  const daily = useMemo(() => {
+    const arr = Array.from({ length: daysInMonth }, () => 0);
+    inMonth.forEach((e) => { if (e.type === "expense") arr[Number(e.date.slice(8, 10)) - 1] += Number(e.amount); });
+    return arr;
+  }, [inMonth, daysInMonth]);
+  const dailyMax = Math.max(...daily, 0);
+
+  // 3) รับ-จ่าย 6 เดือนล่าสุดจนถึงเดือนที่เลือก
+  const six = useMemo(() => {
+    const keys = Array.from({ length: span }, (_, i) => shiftMonth(month, i - (span - 1)));
+    return keys.map((k) => {
+      let income = 0, expense = 0;
+      entries.forEach((e) => {
+        if ((e.date || "").slice(0, 7) !== k) return;
+        if (e.type === "income") income += Number(e.amount); else expense += Number(e.amount);
+      });
+      return { key: k, income, expense };
+    });
+  }, [entries, month, span]);
+  const sixMax = Math.max(...six.map((m) => Math.max(m.income, m.expense)), 0);
+
+  const card = { background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, padding: 16, marginBottom: 16 };
+  const title = { fontSize: 14, fontWeight: 700, marginBottom: 12 };
+  const navBtn = { border: "1px solid #e8e0cb", background: "#fff", color: ink, borderRadius: 20, minWidth: 40, minHeight: 40, fontSize: 18 };
+  const baht = (n) => `${fmt(n)} ฿`;
+  const short = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(Math.round(n)));
+
+  // วงกลมสัดส่วน
+  const R = 54, C = 2 * Math.PI * R;
+  const totalExp = cats.reduce((t, c) => t + c.amount, 0);
+  let offset = 0;
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+        <button className="et-btn" style={navBtn} aria-label="เดือนก่อนหน้า" onClick={() => { setMonth(shiftMonth(month, -1)); setPickDay(null); }}>‹</button>
+        <button className="et-btn" onClick={() => setPickerOpen(true)} aria-label="เลือกเดือนและปี" style={{ border: "1px solid #e8e0cb", background: "#fff", color: ink, borderRadius: 20, padding: "8px 16px", fontSize: 16, fontWeight: 700, display: "flex", alignItems: "center", gap: 6, minHeight: 40 }}>
+          {monthLabel(month)} <Icon name="chevron" size={16} />
+        </button>
+        <button className="et-btn" style={{ ...navBtn, opacity: month >= nowKey ? 0.35 : 1 }} disabled={month >= nowKey} aria-label="เดือนถัดไป" onClick={() => { setMonth(shiftMonth(month, 1)); setPickDay(null); }}>›</button>
+      </div>
+
+      <div style={{ background: ink, color: "#f4efe3", borderRadius: 10, padding: "16px 20px", marginBottom: 16, display: "flex", justifyContent: "space-between" }}>
+        <div><div style={{ fontSize: 11, opacity: 0.7 }}>รายรับ</div><div style={{ fontSize: 17, color: "#8fd19e" }}>+{baht(totals.income)}</div></div>
+        <div style={{ textAlign: "right" }}><div style={{ fontSize: 11, opacity: 0.7 }}>รายจ่าย</div><div style={{ fontSize: 17, color: "#e19a92" }}>-{baht(totals.expense)}</div></div>
+      </div>
+
+      <div style={card}>
+        <div style={title}>สัดส่วนรายจ่ายตามหมวดหมู่</div>
+        {cats.length === 0 ? (
+          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มีรายจ่าย</div>
+        ) : (
+          <>
+            <svg viewBox="0 0 140 140" style={{ display: "block", width: 170, height: 170, margin: "0 auto 12px" }} role="img" aria-label="กราฟวงกลมสัดส่วนรายจ่าย">
+              <g transform="rotate(-90 70 70)">
+                {cats.map((c, i) => {
+                  const len = (c.amount / totalExp) * C;
+                  const el = <circle key={c.name} cx="70" cy="70" r={R} fill="none" stroke={STAT_COLORS[i % STAT_COLORS.length]} strokeWidth="22" strokeDasharray={`${Math.max(len - 1, 0)} ${C}`} strokeDashoffset={-offset} />;
+                  offset += len;
+                  return el;
+                })}
+              </g>
+              <text x="70" y="66" textAnchor="middle" fontSize="9" fill={muted}>รายจ่ายรวม</text>
+              <text x="70" y="82" textAnchor="middle" fontSize="13" fontWeight="700" fill={ink}>{short(totalExp)}</text>
+            </svg>
+            {cats.map((c, i) => (
+              <div key={c.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", fontSize: 13, borderTop: i === 0 ? "none" : "1px dashed #e2d9c3" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 3, background: STAT_COLORS[i % STAT_COLORS.length], flexShrink: 0 }} />
+                <span style={{ flex: 1 }}>{c.name}</span>
+                <span style={{ color: muted, fontSize: 12 }}>{Math.round((c.amount / totalExp) * 100)}%</span>
+                <span style={{ fontWeight: 700, minWidth: 80, textAlign: "right" }}>{baht(c.amount)}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+
+      <div style={card}>
+        <div style={title}>รายจ่ายรายวัน</div>
+        {dailyMax === 0 ? (
+          <div style={{ fontSize: 13, color: muted }}>เดือนนี้ยังไม่มีรายจ่าย</div>
+        ) : (
+          <>
+            <div style={{ fontSize: 12, color: pickDay ? ink : muted, marginBottom: 6, minHeight: 18 }}>
+              {pickDay ? `วัน${WEEKDAYS_FULL[new Date(yy, mm - 1, pickDay).getDay()]}ที่ ${pickDay} ${monthLabel(month)}: -${baht(daily[pickDay - 1])}` : ""}
+            </div>
+            <div style={{ position: "relative" }}>
+              <svg viewBox={`0 0 ${daysInMonth * 10} 100`} preserveAspectRatio="none" style={{ display: "block", width: "100%", height: 110 }} role="img" aria-label="กราฟแท่งรายจ่ายรายวัน">
+                {daily.map((v, i) => {
+                  const h = dailyMax ? (v / dailyMax) * 92 : 0;
+                  return (
+                    <g key={i} onClick={() => setPickDay(i + 1 === pickDay ? null : i + 1)} style={{ cursor: "pointer" }}>
+                      <rect x={i * 10} y="0" width="10" height="100" fill={pickDay === i + 1 ? "#f0e4c4" : "transparent"} />
+                      <rect x={i * 10 + 1.5} y={100 - Math.max(h, v > 0 ? 2 : 0)} width="7" height={Math.max(h, v > 0 ? 2 : 0)} rx="1.5" fill={pickDay === i + 1 ? gold : "#b0413e"} />
+                    </g>
+                  );
+                })}
+              </svg>
+              <div style={{ position: "relative", height: 16, marginTop: 2 }}>
+                {Array.from({ length: daysInMonth }, (_, i) => i + 1).filter((d) => d === 1 || d % 5 === 0 || d === pickDay).map((d) => (
+                  <span key={d} style={{ position: "absolute", left: `${((d - 0.5) / daysInMonth) * 100}%`, transform: "translateX(-50%)", fontSize: 11, color: d === pickDay ? gold : muted, fontWeight: d === pickDay ? 700 : 400 }}>{d}</span>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div style={card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>รายรับเทียบรายจ่าย</div>
+          <div style={{ display: "flex", gap: 4 }}>
+            {[[6, "6 เดือน"], [12, "1 ปี"]].map(([n, l]) => (
+              <button key={n} className="et-btn" onClick={() => setSpan(n)} style={{ fontSize: 12, padding: "6px 12px", minHeight: 32, borderRadius: 16, border: "1px solid #e8e0cb", background: span === n ? ink : "transparent", color: span === n ? "#fff" : ink }}>{l}</button>
+            ))}
+          </div>
+        </div>
+        {sixMax === 0 ? (
+          <div style={{ fontSize: 13, color: muted }}>ยังไม่มีข้อมูลในช่วงนี้</div>
+        ) : (
+          <>
+            <svg viewBox="0 0 300 120" style={{ display: "block", width: "100%", height: 140 }} role="img" aria-label="กราฟรายรับเทียบรายจ่าย">
+              {six.map((m, i) => {
+                const slot = 300 / span, bw = slot * 0.34;
+                const x = i * slot + slot * 0.13;
+                const hi = (m.income / sixMax) * 96, he = (m.expense / sixMax) * 96;
+                return (
+                  <g key={m.key}>
+                    <rect x={x} y={100 - hi} width={bw} height={hi} rx="1.5" fill="#2f6e51" />
+                    <rect x={x + bw + 1} y={100 - he} width={bw} height={he} rx="1.5" fill="#b0413e" />
+                    <text x={x + bw} y="114" textAnchor="middle" fontSize={span > 6 ? 6.5 : 9} fill={m.key === month ? ink : muted} fontWeight={m.key === month ? 700 : 400}>{THAI_MONTHS_SHORT[Number(m.key.slice(5)) - 1]}</text>
+                  </g>
+                );
+              })}
+              <line x1="0" y1="100" x2="300" y2="100" stroke="#e2d9c3" />
+            </svg>
+            <div style={{ display: "flex", gap: 14, fontSize: 12, color: muted, margin: "6px 0 8px" }}>
+              <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#2f6e51", marginRight: 4 }} />รายรับ</span>
+              <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "#b0413e", marginRight: 4 }} />รายจ่าย</span>
+            </div>
+            {six.slice().reverse().map((m, i) => (
+              <div key={m.key} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: 13, borderTop: i === 0 ? "none" : "1px dashed #e2d9c3" }}>
+                <span>{monthLabel(m.key)}</span>
+                <span style={{ fontWeight: 700, color: m.income - m.expense >= 0 ? "#2f6e51" : "#b0413e" }}>{m.income - m.expense >= 0 ? "+" : "-"}{baht(Math.abs(m.income - m.expense))}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      {pickerOpen && createPortal(
+        <div onMouseDown={() => setPickerOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 1100, fontFamily: "-apple-system, BlinkMacSystemFont, 'Noto Sans Thai', 'Segoe UI', Roboto, sans-serif", background: "rgba(32,48,74,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, boxSizing: "border-box" }}>
+          <div onMouseDown={(ev) => ev.stopPropagation()} style={{ background: "#fff", borderRadius: 14, width: "100%", maxWidth: 360, maxHeight: "78vh", display: "flex", flexDirection: "column", boxShadow: "0 12px 32px rgba(32,48,74,0.3)", color: ink }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 16px 8px" }}>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>เลือกเดือน</div>
+              <button className="et-btn" onClick={() => setPickerOpen(false)} aria-label="ปิด" style={{ border: "none", background: "transparent", color: muted, minWidth: 40, minHeight: 40, margin: "-8px -8px -8px 0" }}><Icon name="close" size={20} /></button>
+            </div>
+            <div style={{ overflowY: "auto", padding: "0 16px 16px", overscrollBehavior: "contain" }}>
+              {monthsWithData.map((y) => (
+                <div key={y.year} style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: gold, marginBottom: 6 }}>ปี {y.year + 543}</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+                    {y.months.map((m) => {
+                      const key = `${y.year}-${String(m).padStart(2, "0")}`;
+                      const active = key === month;
+                      return (
+                        <button key={key} className="et-btn" onClick={() => { setMonth(key); setPickDay(null); setPickerOpen(false); }} style={{ padding: "10px 0", minHeight: 40, borderRadius: 8, border: "1px solid #e8e0cb", background: active ? ink : "transparent", color: active ? "#fff" : ink, fontSize: 13 }}>
+                          {THAI_MONTHS_SHORT[m - 1]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
   );
 }
 
@@ -276,6 +508,16 @@ export default function ExpenseTracker({ session, onLogout }) {
   // ย่อ/ขยายแต่ละบัญชีในหน้าแอดมิน: ไม่ระบุ = ย่อไว้ก่อน (ค่าเริ่มต้น), true = ย่อ, false = ขยาย
   const [adminCollapsed, setAdminCollapsed] = useState({});
   const isAdminAccountCollapsed = (email) => adminCollapsed[email] !== false;
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  // หมวดหมู่ของผู้ใช้ (เก็บใน user_categories ถ้ายังไม่มีแถว/ตาราง = ใช้ชุดเริ่มต้น)
+  const [expenseCats, setExpenseCats] = useState(EXPENSE_CATS);
+  const [incomeCats, setIncomeCats] = useState(INCOME_CATS);
+  const [catMgrOpen, setCatMgrOpen] = useState(false);
+  const [catMgrType, setCatMgrType] = useState("expense");
+  const [newCatName, setNewCatName] = useState("");
+  const [catMgrError, setCatMgrError] = useState("");
+  const [catMgrSaving, setCatMgrSaving] = useState(false);
+  const [catToDelete, setCatToDelete] = useState(null);
   const [addSheetOpen, setAddSheetOpen] = useState(false); // มือถือ: ฟอร์มเพิ่มรายการเป็นแผ่นเลื่อนขึ้นจากปุ่ม +
   const [vvp, setVvp] = useState(null); // ขนาดพื้นที่มองเห็นจริงบน iOS (หักแป้นพิมพ์) ใช้จัดตำแหน่งแผ่นฟอร์มไม่ให้แป้นพิมพ์บัง
   useEffect(() => {
@@ -308,7 +550,7 @@ export default function ExpenseTracker({ session, onLogout }) {
   const [editSaving, setEditSaving] = useState(false);
 
   // --- ระบบแท็บ (มือถือ: แถบเมนูล่าง / เดสก์ทอป: ปุ่มบนแถบเดิม) ---
-  const [activeTab, setActiveTab] = useState(() => loadUiState().activeTab || "home"); // "home" | "subscription" | "more"
+  const [activeTab, setActiveTab] = useState(() => loadUiState().activeTab || "home"); // "home" | "stats" | "subscription" | "more"
   const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 799px)").matches);
 
   useEffect(() => {
@@ -427,6 +669,53 @@ export default function ExpenseTracker({ session, onLogout }) {
   useEffect(() => {
     loadPlan();
   }, []);
+
+  async function loadCategories() {
+    const { data, error: catError } = await supabase.from("user_categories").select("expense_cats, income_cats").maybeSingle();
+    if (catError || !data) return; // ตารางยังไม่มี/ยังไม่มีแถว = ใช้หมวดเริ่มต้น
+    if (Array.isArray(data.expense_cats) && data.expense_cats.length) setExpenseCats(data.expense_cats);
+    if (Array.isArray(data.income_cats) && data.income_cats.length) setIncomeCats(data.income_cats);
+  }
+  useEffect(() => {
+    loadCategories();
+  }, []);
+
+  async function saveCategories(nextExpense, nextIncome) {
+    setCatMgrSaving(true);
+    setCatMgrError("");
+    const { error: saveError } = await supabase.from("user_categories").upsert(
+      { user_id: session.user.id, expense_cats: nextExpense, income_cats: nextIncome, updated_at: new Date().toISOString() },
+      { onConflict: "user_id" }
+    );
+    setCatMgrSaving(false);
+    if (saveError) {
+      setCatMgrError("บันทึกหมวดหมู่ไม่สำเร็จ");
+      return false;
+    }
+    setExpenseCats(nextExpense);
+    setIncomeCats(nextIncome);
+    return true;
+  }
+
+  async function addCategory() {
+    const name = newCatName.trim();
+    const list = catMgrType === "expense" ? expenseCats : incomeCats;
+    if (!name) { setCatMgrError("กรอกชื่อหมวดหมู่"); return; }
+    if (name.length > 30) { setCatMgrError("ชื่อยาวไม่เกิน 30 ตัวอักษร"); return; }
+    if (list.some((c) => c.toLowerCase() === name.toLowerCase())) { setCatMgrError("มีหมวดนี้อยู่แล้ว"); return; }
+    if (list.length >= 50) { setCatMgrError("เพิ่มได้สูงสุด 50 หมวด"); return; }
+    // วางก่อน "อื่นๆ" เสมอ เพื่อให้ "อื่นๆ" อยู่ท้ายสุด
+    const idx = list.indexOf("อื่นๆ");
+    const next = idx === -1 ? [...list, name] : [...list.slice(0, idx), name, ...list.slice(idx)];
+    const ok = catMgrType === "expense" ? await saveCategories(next, incomeCats) : await saveCategories(expenseCats, next);
+    if (ok) setNewCatName("");
+  }
+
+  async function removeCategory(name) {
+    const next = (catMgrType === "expense" ? expenseCats : incomeCats).filter((c) => c !== name);
+    const ok = catMgrType === "expense" ? await saveCategories(next, incomeCats) : await saveCategories(expenseCats, next);
+    if (ok) setCatToDelete(null);
+  }
 
   async function addSubscription() {
     const amt = parseFloat(subAmount);
@@ -620,8 +909,9 @@ export default function ExpenseTracker({ session, onLogout }) {
   }, []);
 
   useEffect(() => {
-    setCategory(type === "expense" ? EXPENSE_CATS[0] : INCOME_CATS[0]);
-  }, [type]);
+    const list = type === "expense" ? expenseCats : incomeCats;
+    if (!list.includes(category)) setCategory(list[0]);
+  }, [type, expenseCats, incomeCats]);
 
   useEffect(() => {
     if (skipPeriodReset.current) {
@@ -810,7 +1100,7 @@ export default function ExpenseTracker({ session, onLogout }) {
                 <DatePicker value={date} onChange={setDate} />
               </div>
               <select className="et-select" value={category} onChange={(e) => setCategory(e.target.value)} style={{ marginBottom: 10 }}>
-                {(type === "expense" ? EXPENSE_CATS : INCOME_CATS).map((c) => <option key={c} value={c}>{c}</option>)}
+                {(type === "expense" ? expenseCats : incomeCats).map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <input className="et-input" type="text" placeholder="โน้ต (ไม่บังคับ)" value={note} onChange={(e) => setNote(e.target.value)} style={{ marginBottom: 12 }} />
               {error && <div style={{ color: "#b0413e", fontSize: 13, marginBottom: 8 }}>{error}</div>}
@@ -879,6 +1169,24 @@ export default function ExpenseTracker({ session, onLogout }) {
             {viewMode !== "admin" && !isMobile && (
               <button
                 className="et-btn"
+                onClick={() => setCatMgrOpen(true)}
+                style={{ border: "1px solid #9c7a34", background: "#fff", color: "#9c7a34", borderRadius: 6, padding: "5px 12px", fontSize: 13, fontWeight: 700 }}
+              >
+                หมวดหมู่
+              </button>
+            )}
+            {viewMode !== "admin" && !isMobile && (
+              <button
+                className="et-btn"
+                onClick={() => setActiveTab(activeTab === "stats" ? "home" : "stats")}
+                style={{ border: "1px solid #9c7a34", background: activeTab === "stats" ? "#9c7a34" : "#fff", color: activeTab === "stats" ? "#fff" : "#9c7a34", borderRadius: 6, padding: "5px 12px", fontSize: 13, fontWeight: 700 }}
+              >
+                {activeTab === "stats" ? "กลับหน้าหลัก" : "สถิติ"}
+              </button>
+            )}
+            {viewMode !== "admin" && !isMobile && (
+              <button
+                className="et-btn"
                 onClick={() => setActiveTab(activeTab === "subscription" ? "home" : "subscription")}
                 style={{ border: "1px solid #9c7a34", background: activeTab === "subscription" ? "#9c7a34" : "#fff", color: activeTab === "subscription" ? "#fff" : "#9c7a34", borderRadius: 6, padding: "5px 12px", fontSize: 13, fontWeight: 700 }}
               >
@@ -899,7 +1207,7 @@ export default function ExpenseTracker({ session, onLogout }) {
                 <span style={{ color: "#5a5240" }}>{session.user?.email}</span>
                 <button
                   className="et-btn"
-                  onClick={onLogout}
+                  onClick={() => setConfirmLogout(true)}
                   style={{ border: "1px solid #cbbf9e", background: "#fff", color: inkColor, borderRadius: 6, padding: "5px 12px", fontSize: 13 }}
                 >
                   ออกจากระบบ
@@ -910,7 +1218,7 @@ export default function ExpenseTracker({ session, onLogout }) {
         )}
         <div style={{ textAlign: "center", marginBottom: 20 }}>
           <div style={{ fontSize: 12, letterSpacing: 3, color: gold, marginBottom: 4 }}>BANCHEEBAO · สมุดบัญชี</div>
-          <div style={{ fontSize: 24, fontWeight: 700 }}>{viewMode === "admin" ? "มุมมองแอดมิน · ทุกรายการ" : activeTab === "subscription" ? "Subscription" : activeTab === "more" ? "เพิ่มเติม" : "บัญชีรายรับรายจ่าย"}</div>
+          <div style={{ fontSize: 24, fontWeight: 700 }}>{viewMode === "admin" ? "มุมมองแอดมิน · ทุกรายการ" : activeTab === "subscription" ? "Subscription" : activeTab === "stats" ? "สถิติ" : activeTab === "more" ? "เพิ่มเติม" : "บัญชีรายรับรายจ่าย"}</div>
         </div>
 
 
@@ -965,12 +1273,13 @@ export default function ExpenseTracker({ session, onLogout }) {
               );
             })}
           </div>
+        ) : activeTab === "stats" ? (
+          <StatsView entries={entries} />
         ) : activeTab === "subscription" ? (
           <div>
             <div style={{ background: inkColor, color: paper, borderRadius: 10, padding: "18px 20px", marginBottom: 16 }}>
               <div style={{ fontSize: 11, opacity: 0.7 }}>ยอดรวมต่อเดือน (โดยประมาณ)</div>
               <div style={{ fontSize: 24, color: gold }}>{fmt(subMonthlyTotal)} ฿ / เดือน</div>
-              <div style={{ fontSize: 11, opacity: 0.6, marginTop: 4 }}>แยกเป็นอิสระ ไม่นับรวมกับยอดรายจ่ายจริง จนกว่าจะกด "จ่ายแล้ว"</div>
             </div>
 
             <div style={{ background: "#fff", border: "1px solid #e2d9c3", borderRadius: 10, padding: 16, marginBottom: 16 }}>
@@ -1066,12 +1375,15 @@ export default function ExpenseTracker({ session, onLogout }) {
               <span>เวอร์ชันแอป</span>
               <span style={{ color: "#9a8f6f" }}>{APP_BUILD}</span>
             </div>
+            <button className="et-btn" onClick={() => setCatMgrOpen(true)} style={{ width: "100%", textAlign: "left", padding: "14px 16px", borderBottom: "1px dashed #e2d9c3", border: "none", background: "transparent", fontSize: 14, color: inkColor, fontWeight: 700 }}>
+              จัดการหมวดหมู่
+            </button>
             {isAdmin && (
               <button className="et-btn" onClick={() => { openAdminView(); }} style={{ width: "100%", textAlign: "left", padding: "14px 16px", borderBottom: "1px dashed #e2d9c3", border: "none", background: "transparent", fontSize: 14, color: inkColor, fontWeight: 700 }}>
                 มุมมองแอดมิน
               </button>
             )}
-            <button className="et-btn" onClick={onLogout} style={{ width: "100%", textAlign: "left", padding: "14px 16px", border: "none", background: "transparent", fontSize: 14, color: "#b0413e", fontWeight: 700 }}>
+            <button className="et-btn" onClick={() => setConfirmLogout(true)} style={{ width: "100%", textAlign: "left", padding: "14px 16px", border: "none", background: "transparent", fontSize: 14, color: "#b0413e", fontWeight: 700 }}>
               ออกจากระบบ
             </button>
           </div>
@@ -1364,6 +1676,10 @@ export default function ExpenseTracker({ session, onLogout }) {
             <Icon name="home" />
             หน้าหลัก
           </button>
+          <button className="et-navbtn" onClick={() => setActiveTab("stats")} style={{ color: activeTab === "stats" ? gold : "#9a8f6f", fontWeight: activeTab === "stats" ? 700 : 400 }}>
+            <Icon name="chart" />
+            สถิติ
+          </button>
           <button className="et-navbtn" onClick={() => setActiveTab("subscription")} style={{ color: activeTab === "subscription" ? gold : "#9a8f6f", fontWeight: activeTab === "subscription" ? 700 : 400 }}>
             <Icon name="repeat" />
             Subscription
@@ -1391,6 +1707,74 @@ export default function ExpenseTracker({ session, onLogout }) {
               </button>
             </div>
             {renderEntryForm(false)}
+          </div>
+        </div>
+      )}
+
+      {catMgrOpen && (
+        <div className="et-modal-overlay" onClick={() => { setCatMgrOpen(false); setCatToDelete(null); setCatMgrError(""); setNewCatName(""); }}>
+          <div className="et-modal-card" onClick={(ev) => ev.stopPropagation()} style={{ maxHeight: "86vh", display: "flex", flexDirection: "column", padding: 20 }}>
+            {catToDelete ? (
+              <>
+                <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 8 }}>ลบหมวดหมู่</div>
+                <div style={{ fontSize: 14, color: "#5a5240", marginBottom: 18 }}>ลบหมวด "{catToDelete}" ใช่ไหม?</div>
+                {catMgrError && <div style={{ color: "#b0413e", fontSize: 13, marginBottom: 8 }}>{catMgrError}</div>}
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button className="et-btn" onClick={() => { setCatToDelete(null); setCatMgrError(""); }} style={{ flex: 1, padding: "10px 0", borderRadius: 6, border: "1px solid #e8e0cb", background: "transparent", color: inkColor, fontWeight: 700, fontSize: 14 }}>ยกเลิก</button>
+                  <button className="et-btn" disabled={catMgrSaving} onClick={() => removeCategory(catToDelete)} style={{ flex: 1, padding: "10px 0", borderRadius: 6, border: "none", background: "#b0413e", color: "#fff", fontWeight: 700, fontSize: 14, opacity: catMgrSaving ? 0.6 : 1 }}>ลบ</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <div style={{ fontSize: 17, fontWeight: 700 }}>จัดการหมวดหมู่</div>
+                  <button className="et-btn" onClick={() => { setCatMgrOpen(false); setCatMgrError(""); setNewCatName(""); }} aria-label="ปิด" style={{ border: "none", background: "transparent", color: "#9a8f6f", minWidth: 40, minHeight: 40, margin: "-8px -8px -8px 0" }}>
+                    <Icon name="close" size={20} />
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                  {[["expense", "รายจ่าย"], ["income", "รายรับ"]].map(([k, l]) => (
+                    <button key={k} className="et-btn" onClick={() => { setCatMgrType(k); setCatMgrError(""); }} style={{ flex: 1, padding: "9px 0", borderRadius: 6, border: "1px solid #e8e0cb", background: catMgrType === k ? (k === "expense" ? "#b0413e" : "#2f6e51") : "transparent", color: catMgrType === k ? "#fff" : inkColor, fontWeight: 700 }}>{l}</button>
+                  ))}
+                </div>
+                <div style={{ overflowY: "auto", overscrollBehavior: "contain", marginBottom: 12, borderTop: "1px dashed #e2d9c3" }}>
+                  {(catMgrType === "expense" ? expenseCats : incomeCats).map((c) => (
+                    <div key={c} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0", borderBottom: "1px dashed #e2d9c3", fontSize: 14, minHeight: 44 }}>
+                      <span>{c}</span>
+                      {c !== "อื่นๆ" && (
+                        <button className="et-btn" onClick={() => { setCatMgrError(""); setCatToDelete(c); }} aria-label={`ลบ ${c}`} style={{ border: "none", background: "transparent", color: "#9a8f6f", minWidth: 40, minHeight: 40 }}>
+                          <Icon name="close" size={18} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input className="et-input" type="text" maxLength={30} placeholder="ชื่อหมวดใหม่" value={newCatName} onChange={(ev) => setNewCatName(ev.target.value)} onKeyDown={(ev) => { if (ev.key === "Enter") addCategory(); }} />
+                  <button className="et-btn" disabled={catMgrSaving} onClick={addCategory} style={{ padding: "0 16px", borderRadius: 6, border: "none", background: gold, color: "#fff", fontWeight: 700, fontSize: 14, minHeight: 40, opacity: catMgrSaving ? 0.6 : 1 }}>เพิ่ม</button>
+                </div>
+                {catMgrError && <div style={{ color: "#b0413e", fontSize: 13, marginTop: 8 }}>{catMgrError}</div>}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {confirmLogout && (
+        <div className="et-modal-overlay" onClick={() => setConfirmLogout(false)}>
+          <div className="et-modal-card" onClick={(ev) => ev.stopPropagation()}>
+            <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 8 }}>ออกจากระบบ</div>
+            <div style={{ fontSize: 14, color: "#5a5240", marginBottom: 18 }}>
+              ต้องการออกจากระบบหรือไม่?
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button className="et-btn" onClick={() => setConfirmLogout(false)} style={{ flex: 1, padding: "10px 0", borderRadius: 6, border: "1px solid #e8e0cb", background: "transparent", color: inkColor, fontWeight: 700, fontSize: 14 }}>
+                ยกเลิก
+              </button>
+              <button className="et-btn" onClick={() => { setConfirmLogout(false); onLogout(); }} style={{ flex: 1, padding: "10px 0", borderRadius: 6, border: "none", background: "#b0413e", color: "#fff", fontWeight: 700, fontSize: 14 }}>
+                ออกจากระบบ
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1436,7 +1820,7 @@ export default function ExpenseTracker({ session, onLogout }) {
               <DatePicker value={editDate} onChange={setEditDate} />
             </div>
             <select className="et-select" value={editCategory} onChange={(ev) => setEditCategory(ev.target.value)} style={{ marginBottom: 10 }}>
-              {(editType === "expense" ? EXPENSE_CATS : INCOME_CATS).map((c) => <option key={c} value={c}>{c}</option>)}
+              {(() => { const base = editType === "expense" ? expenseCats : incomeCats; return base.includes(editCategory) || !editCategory ? base : [editCategory, ...base]; })().map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             <input className="et-input" type="text" placeholder="โน้ต (ไม่บังคับ)" value={editNote} onChange={(ev) => setEditNote(ev.target.value)} style={{ marginBottom: 12 }} />
             {editError && <div style={{ color: "#b0413e", fontSize: 13, marginBottom: 8 }}>{editError}</div>}
